@@ -116,9 +116,18 @@ async function applyHighlighting(token, sheetId, rowIndex, stock) {
   console.log('batchUpdate result:', JSON.stringify(result).slice(0, 300))
 }
 
+// ─── Find the newest row for a ticker (rows are added at the bottom) ─────────
+function findLatestRow(rows, ticker) {
+  for (let i = rows.length - 1; i > 0; i--) {
+    if (rows[i][1] === ticker) return i
+  }
+  return -1
+}
+
 // ─── Save / update row in Google Sheet ────────────────────────────────────────
 async function saveToSheet(token, sheetId, stock) {
-  const date = new Date().toLocaleDateString('en-US')
+  // Netlify runs on UTC, so set the time zone or evening lookups get tomorrow's date
+  const date = new Date().toLocaleDateString('en-US', { timeZone: 'America/New_York' })
   const row  = [
     date,
     stock.ticker,
@@ -140,16 +149,18 @@ async function saveToSheet(token, sheetId, stock) {
   ]
 
   const existing    = await readSheet(token)
-  const existingIdx = existing.findIndex(function(r, i) { return i > 0 && r[1] === stock.ticker })
+  const existingIdx = findLatestRow(existing, stock.ticker)
 
   var rowIndex
 
-  if (existingIdx > 0) {
-    const current = existing[existingIdx]
-    while (current.length < 17) current.push('')
-    row[12] = current[12] || ''
-    row[13] = current[13] || ''
-    row[14] = current[14] || ''
+  // Your own ratings carry over from the newest row for this ticker
+  const latest = existingIdx > 0 ? existing[existingIdx] : []
+  row[12] = latest[12] || ''
+  row[13] = latest[13] || ''
+
+  if (existingIdx > 0 && latest[0] === date) {
+    // Same day: update today's row and keep its AI summary
+    row[14] = latest[14] || ''
     rowIndex     = existingIdx
     const rowNum = existingIdx + 1
     const url    = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':Q' + rowNum + '?valueInputOption=RAW'
@@ -159,6 +170,7 @@ async function saveToSheet(token, sheetId, stock) {
       body: JSON.stringify({ values: [row] })
     })
   } else {
+    // New day or new ticker: add a row; the AI summary starts blank
     rowIndex  = existing.length
     const url = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A:Q:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS'
     await fetch(url, {
@@ -168,7 +180,7 @@ async function saveToSheet(token, sheetId, stock) {
     })
   }
 
-  await applyHighlighting(token, sheetId, rowIndex, stock)
+  await applyHighlighting(token, sheetId, rowIndex, Object.assign({}, stock, { tipRanks: row[12], morningstar: row[13] }))
 }
 
 // ─── Fetch stock data from Finnhub ────────────────────────────────────────────
@@ -309,7 +321,7 @@ exports.handler = async function(event) {
     if (body.action === 'saveRatings') {
       const ticker      = (body.ticker || '').trim().toUpperCase()
       const existing    = await readSheet(token)
-      const existingIdx = existing.findIndex(function(r, i) { return i > 0 && r[1] === ticker })
+      const existingIdx = findLatestRow(existing, ticker)
 
       if (existingIdx < 1) {
         return { statusCode: 404, headers, body: JSON.stringify({ error: 'Ticker not found in sheet. Evaluate first.' }) }
@@ -345,7 +357,7 @@ exports.handler = async function(event) {
     if (body.action === 'saveAISummary') {
       const ticker      = (body.ticker || '').trim().toUpperCase()
       const existing    = await readSheet(token)
-      const existingIdx = existing.findIndex(function(r, i) { return i > 0 && r[1] === ticker })
+      const existingIdx = findLatestRow(existing, ticker)
 
       if (existingIdx < 1) {
         return { statusCode: 404, headers, body: JSON.stringify({ error: 'Ticker not found in sheet. Evaluate first.' }) }
