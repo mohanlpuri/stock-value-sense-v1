@@ -39,9 +39,9 @@ async function getSheetId(token) {
 }
 
 // ─── Read all rows from Google Sheet ──────────────────────────────────────────
-// Columns: A=Date B=Ticker C=Price D=52WH E=52WL F=PE G=BV H=PB I=PEG J=EV/EBITDA K=Analyst L=DivYield M=TipRanks N=Morningstar O=AISummary
+// Columns: A=Date B=Ticker C=Price D=52WH E=52WL F=PE G=BV H=PB I=PEG J=EV/EBITDA K=Analyst L=DivYield M=TipRanks N=Morningstar O=AISummary P=RevGrowth3Y Q=EPSGrowth3Y
 async function readSheet(token) {
-  const url  = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A:O'
+  const url  = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A:Q'
   const res  = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
   const data = await res.json()
   return data.values || []
@@ -97,6 +97,13 @@ async function applyHighlighting(token, sheetId, rowIndex, stock) {
     if (!isNaN(ms)) requests.push(makeColorRequest(sheetId, rowIndex, 13, ms >= 4 ? GREEN : NONE))
   }
 
+  // 3-year growth: green at 10% or more a year, yellow if shrinking
+  const growthColor = g => g >= 10 ? GREEN : g < 0 ? YELLOW : NONE
+  const revG = parseFloat(stock.revGrowth3Y)
+  const epsG = parseFloat(stock.epsGrowth3Y)
+  requests.push(makeColorRequest(sheetId, rowIndex, 15, growthColor(revG)))
+  requests.push(makeColorRequest(sheetId, rowIndex, 16, growthColor(epsG)))
+
   if (requests.length === 0) return
 
   const url  = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + ':batchUpdate'
@@ -127,7 +134,9 @@ async function saveToSheet(token, sheetId, stock) {
     stock.dividendYield != null ? stock.dividendYield.toFixed(2) + '%' : '',
     '',
     '',
-    ''
+    '',
+    stock.revGrowth3Y   != null ? stock.revGrowth3Y.toFixed(2) + '%' : '',
+    stock.epsGrowth3Y   != null ? stock.epsGrowth3Y.toFixed(2) + '%' : ''
   ]
 
   const existing    = await readSheet(token)
@@ -137,13 +146,13 @@ async function saveToSheet(token, sheetId, stock) {
 
   if (existingIdx > 0) {
     const current = existing[existingIdx]
-    while (current.length < 15) current.push('')
+    while (current.length < 17) current.push('')
     row[12] = current[12] || ''
     row[13] = current[13] || ''
     row[14] = current[14] || ''
     rowIndex     = existingIdx
     const rowNum = existingIdx + 1
-    const url    = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':O' + rowNum + '?valueInputOption=RAW'
+    const url    = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':Q' + rowNum + '?valueInputOption=RAW'
     await fetch(url, {
       method: 'PUT',
       headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -151,7 +160,7 @@ async function saveToSheet(token, sheetId, stock) {
     })
   } else {
     rowIndex  = existing.length
-    const url = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A:O:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS'
+    const url = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A:Q:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS'
     await fetch(url, {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -221,7 +230,9 @@ async function fetchStock(ticker) {
     pegRatio:      pegRatio,
     evEbitda:      evEbitda,
     analystRating: analystRating,
-    dividendYield: metrics['currentDividendYieldTTM'] || null
+    dividendYield: metrics['currentDividendYieldTTM'] || null,
+    revGrowth3Y:   metrics['revenueGrowth3Y'] ?? null,
+    epsGrowth3Y:   metrics['epsGrowth3Y']     ?? null
   }
 }
 
@@ -251,7 +262,9 @@ async function generateAISummary(stock) {
     '- PEG Ratio: ' + (stock.pegRatio != null ? stock.pegRatio.toFixed(2) : 'N/A'),
     '- EV/EBITDA: ' + (stock.evEbitda != null ? stock.evEbitda.toFixed(2) : 'N/A'),
     '- Analyst Rating: ' + (stock.analystRating || 'N/A'),
-    '- Dividend Yield: ' + (stock.dividendYield != null ? stock.dividendYield.toFixed(2) + '%' : 'N/A')
+    '- Dividend Yield: ' + (stock.dividendYield != null ? stock.dividendYield.toFixed(2) + '%' : 'N/A'),
+    '- Revenue Growth (3-year, per year): ' + (stock.revGrowth3Y != null ? stock.revGrowth3Y.toFixed(1) + '%' : 'N/A'),
+    '- EPS Growth (3-year, per year): ' + (stock.epsGrowth3Y != null ? stock.epsGrowth3Y.toFixed(1) + '%' : 'N/A')
   ]
 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -304,11 +317,11 @@ exports.handler = async function(event) {
 
       const rowNum  = existingIdx + 1
       const current = existing[existingIdx]
-      while (current.length < 15) current.push('')
+      while (current.length < 17) current.push('')
       current[12] = body.tipRanks    != null ? String(body.tipRanks)    : (current[12] || '')
       current[13] = body.morningstar != null ? String(body.morningstar) : (current[13] || '')
 
-      const putUrl = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':O' + rowNum + '?valueInputOption=RAW'
+      const putUrl = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':Q' + rowNum + '?valueInputOption=RAW'
       await fetch(putUrl, {
         method: 'PUT',
         headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -321,7 +334,9 @@ exports.handler = async function(event) {
         pegRatio:    current[8],
         evEbitda:    current[9],
         tipRanks:    current[12],
-        morningstar: current[13]
+        morningstar: current[13],
+        revGrowth3Y: current[15],
+        epsGrowth3Y: current[16]
       })
 
       return { statusCode: 200, headers, body: JSON.stringify({ ok: true }) }
@@ -338,10 +353,10 @@ exports.handler = async function(event) {
 
       const rowNum  = existingIdx + 1
       const current = existing[existingIdx]
-      while (current.length < 15) current.push('')
+      while (current.length < 17) current.push('')
       current[14] = body.aiSummary || ''
 
-      const putUrl = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':O' + rowNum + '?valueInputOption=RAW'
+      const putUrl = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':Q' + rowNum + '?valueInputOption=RAW'
       await fetch(putUrl, {
         method: 'PUT',
         headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },

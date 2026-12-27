@@ -534,7 +534,7 @@
     <!-- Legend -->
     <div class="legend">
       <div class="legend-item"><div class="legend-dot green"></div> Attractive value</div>
-      <div class="legend-item"><div class="legend-dot yellow"></div> Caution — high valuation</div>
+      <div class="legend-item"><div class="legend-dot yellow"></div> Caution — high valuation or shrinking</div>
       <div class="legend-item"><div class="legend-dot purple"></div> AI summary</div>
     </div>
 
@@ -567,13 +567,15 @@
             <th>EV/EBITDA</th>
             <th>Analyst Rating</th>
             <th>Div Yield</th>
+            <th>Rev Growth 3Y</th>
+            <th>EPS Growth 3Y</th>
             <th>Tip Ranks</th>
             <th>Morningstar ★</th>
             <th>AI Summary</th>
           </tr>
         </thead>
         <tbody id="historyBody">
-          <tr><td colspan="15" class="empty-state">No evaluations yet.</td></tr>
+          <tr><td colspan="17" class="empty-state">No evaluations yet.</td></tr>
         </tbody>
       </table>
     </div>
@@ -608,6 +610,14 @@
       div: {
         title: 'Dividend Yield',
         text:  'Annual dividend paid as a percentage of the current stock price. A higher yield can indicate income potential or a falling stock price.'
+      },
+      revGrowth: {
+        title: 'Revenue Growth (3-Year)',
+        text:  'Average yearly growth in sales over the last 3 years. Green at 10% or more, Yellow if negative.'
+      },
+      epsGrowth: {
+        title: 'EPS Growth (3-Year)',
+        text:  'Average yearly growth in earnings per share over the last 3 years. Green at 10% or more, Yellow if negative. N/A is common when a company had a loss.'
       }
     }
 
@@ -667,6 +677,16 @@
       const v = parseFloat(ev)
       if (v < 8) return `<span class="metric-value green">${v.toFixed(2)}x</span>`
       return `<span class="metric-value">${v.toFixed(2)}x</span>`
+    }
+
+    function growthCls(g) {
+      return isNaN(g) ? '' : g >= 10 ? 'green' : g < 0 ? 'yellow' : ''
+    }
+
+    function fmtGrowth(g) {
+      if (g == null) return '<span style="color:#aaa">N/A</span>'
+      const v = parseFloat(g)
+      return `<span class="metric-value ${growthCls(v)}">${v.toFixed(1)}%</span>`
     }
 
     function fmtAnalyst(rating) {
@@ -753,6 +773,14 @@
           <div class="metric-label">Div Yield ${infoHtml('div','div')}</div>
           <div class="metric-value">${stock.dividendYield != null ? stock.dividendYield.toFixed(2) + '%' : 'N/A'}</div>
         </div>
+        <div class="metric">
+          <div class="metric-label">Revenue Growth 3Y ${infoHtml('revGrowth','revg')}</div>
+          <div>${fmtGrowth(stock.revGrowth3Y)}</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">EPS Growth 3Y ${infoHtml('epsGrowth','epsg')}</div>
+          <div>${fmtGrowth(stock.epsGrowth3Y)}</div>
+        </div>
         <div class="metric full-width">
           <div class="metric-label">52-Week Price Range</div>
           ${rangeBar52W(stock.price, stock.week52Low, stock.week52High)}
@@ -760,7 +788,7 @@
       `
 
       // Wire up info buttons after inserting HTML
-      ;['pe','pb','peg','ev','analyst','div'].forEach(id => setupInfoBtn(`ib-${id}`, `ip-${id}`))
+      ;['pe','pb','peg','ev','analyst','div','revg','epsg'].forEach(id => setupInfoBtn(`ib-${id}`, `ip-${id}`))
     }
 
     // ── Manual rating preview ──────────────────────────────────────────────────
@@ -940,7 +968,7 @@
     })
 
     // ── Load history ───────────────────────────────────────────────────────────
-    // Column order in sheet: 0=Date 1=Ticker 2=Price 3=52WH 4=52WL 5=PE 6=BV 7=PB 8=PEG 9=EV/EBITDA 10=Analyst 11=DivYield 12=TipRanks 13=Morningstar 14=AISummary
+    // Column order in sheet: 0=Date 1=Ticker 2=Price 3=52WH 4=52WL 5=PE 6=BV 7=PB 8=PEG 9=EV/EBITDA 10=Analyst 11=DivYield 12=TipRanks 13=Morningstar 14=AISummary 15=RevGrowth3Y 16=EPSGrowth3Y
     async function loadHistory() {
       try {
         const res  = await fetch('/.netlify/functions/stock-lookup', {
@@ -955,7 +983,7 @@
         const dataRows = rows.filter((r, i) => i > 0 && r[1] && r[1] !== 'Ticker')
 
         if (dataRows.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="15" class="empty-state">No evaluations yet.</td></tr>'
+          tbody.innerHTML = '<tr><td colspan="17" class="empty-state">No evaluations yet.</td></tr>'
           return
         }
 
@@ -991,6 +1019,8 @@
             <td class="${evCls}">${r[9]  || ''}</td>
             <td>${r[10] || ''}</td>
             <td>${r[11] || ''}</td>
+            <td class="${growthCls(parseFloat(r[15]))}">${r[15] || ''}</td>
+            <td class="${growthCls(parseFloat(r[16]))}">${r[16] || ''}</td>
             <td class="${trCls}">${r[12] || ''}</td>
             <td class="${msCls}">${msStars}</td>
             <td class="summary-cell" title="${aiText.replace(/"/g, '&quot;')}">${aiShort}</td>
@@ -1029,7 +1059,7 @@
       const rows = document.querySelectorAll('#historyBody tr')
       if (!rows.length) return
 
-      const headers = ['Date','Ticker','Price','52W High','52W Low','P/E','Book Value','P/B','PEG','EV/EBITDA','Analyst Rating','Div Yield','Tip Ranks','Morningstar','AI Summary']
+      const headers = ['Date','Ticker','Price','52W High','52W Low','P/E','Book Value','P/B','PEG','EV/EBITDA','Analyst Rating','Div Yield','Rev Growth 3Y','EPS Growth 3Y','Tip Ranks','Morningstar','AI Summary']
       const csv = [headers.join(',')]
 
       rows.forEach(row => {
