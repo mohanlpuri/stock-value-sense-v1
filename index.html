@@ -468,6 +468,8 @@
     .ai-section-label.about { color: #4a90d9; }
     .ai-section-label.pos   { color: #2d7a2d; }
     .ai-section-label.watch { color: #c07000; }
+    .sortable { cursor: pointer; user-select: none; white-space: nowrap; }
+    .sortable:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
@@ -555,8 +557,8 @@
       <table>
         <thead>
           <tr>
-            <th>Date</th>
-            <th>Ticker</th>
+            <th class="sortable" id="sortDate"   title="Sort by date, newest first">Date <span></span></th>
+            <th class="sortable" id="sortTicker" title="Sort by ticker, newest first within each stock">Ticker <span></span></th>
             <th>Price</th>
             <th>52W High</th>
             <th>52W Low</th>
@@ -987,7 +989,7 @@
           return
         }
 
-        tbody.innerHTML = dataRows.reverse().map(r => {
+        tbody.innerHTML = sortRows(dataRows.reverse()).map(r => {
           const pe    = parseFloat(r[5])
           const pb    = parseFloat(r[7])
           const peg   = parseFloat(r[8])
@@ -1034,6 +1036,20 @@
     }
 
     
+    // ── Sort history: 'date' = newest first, 'ticker' = A-Z then newest first ──
+    let sortBy = 'date'
+
+    function sortRows(rows) {
+      const time = r => new Date(r[0]).getTime() || 0
+      document.querySelector('#sortDate span').textContent   = sortBy === 'date'   ? '▼' : ''
+      document.querySelector('#sortTicker span').textContent = sortBy === 'ticker' ? '▲' : ''
+      return rows.sort((a, b) =>
+        (sortBy === 'ticker' ? a[1].localeCompare(b[1]) : 0) || time(b) - time(a))
+    }
+
+    document.getElementById('sortDate').addEventListener('click',   () => { sortBy = 'date';   loadHistory() })
+    document.getElementById('sortTicker').addEventListener('click', () => { sortBy = 'ticker'; loadHistory() })
+
     // ── Ticker filter for history table ────────────────────────────────────────
     function buildTickerFilter(dataRows) {
       const select  = document.getElementById('tickerFilter')
