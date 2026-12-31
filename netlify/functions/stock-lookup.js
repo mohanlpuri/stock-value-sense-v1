@@ -39,9 +39,9 @@ async function getSheetId(token) {
 }
 
 // ─── Read all rows from Google Sheet ──────────────────────────────────────────
-// Columns: A=Date B=Ticker C=Price D=52WH E=52WL F=PE G=BV H=PB I=PEG J=EV/EBITDA K=Analyst L=DivYield M=TipRanks N=Morningstar O=AISummary P=RevGrowth3Y Q=EPSGrowth3Y
+// Columns: A=Date B=Ticker C=Price D=52WH E=52WL F=PE G=BV H=PB I=PEG J=EV/EBITDA K=Analyst L=DivYield M=TipRanks N=Morningstar O=AISummary P=RevGrowth3Y Q=EPSGrowth3Y R=DebtToEquity S=FCF($M) T=ROIC
 async function readSheet(token) {
-  const url  = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A:Q'
+  const url  = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A:T'
   const res  = await fetch(url, { headers: { 'Authorization': 'Bearer ' + token } })
   const data = await res.json()
   return data.values || []
@@ -104,6 +104,14 @@ async function applyHighlighting(token, sheetId, rowIndex, stock) {
   requests.push(makeColorRequest(sheetId, rowIndex, 15, growthColor(revG)))
   requests.push(makeColorRequest(sheetId, rowIndex, 16, growthColor(epsG)))
 
+  // Debt/equity: green at 1 or less, yellow above 2 or if equity is negative
+  const de   = parseFloat(stock.debtToEquity)
+  const fcf  = parseFloat(stock.freeCashFlow)
+  const roic = parseFloat(stock.roic)
+  requests.push(makeColorRequest(sheetId, rowIndex, 17, de < 0 || de > 2 ? YELLOW : de <= 1 ? GREEN : NONE))
+  requests.push(makeColorRequest(sheetId, rowIndex, 18, fcf > 0 ? GREEN : fcf < 0 ? YELLOW : NONE))
+  requests.push(makeColorRequest(sheetId, rowIndex, 19, growthColor(roic)))
+
   if (requests.length === 0) return
 
   const url  = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + ':batchUpdate'
@@ -145,7 +153,10 @@ async function saveToSheet(token, sheetId, stock) {
     '',
     '',
     stock.revGrowth3Y   != null ? stock.revGrowth3Y.toFixed(2) + '%' : '',
-    stock.epsGrowth3Y   != null ? stock.epsGrowth3Y.toFixed(2) + '%' : ''
+    stock.epsGrowth3Y   != null ? stock.epsGrowth3Y.toFixed(2) + '%' : '',
+    stock.debtToEquity  != null ? stock.debtToEquity.toFixed(2)   : '',
+    stock.freeCashFlow  != null ? stock.freeCashFlow.toFixed(1)   : '',
+    stock.roic          != null ? stock.roic.toFixed(2) + '%'      : ''
   ]
 
   const existing    = await readSheet(token)
@@ -163,7 +174,7 @@ async function saveToSheet(token, sheetId, stock) {
     row[14] = latest[14] || ''
     rowIndex     = existingIdx
     const rowNum = existingIdx + 1
-    const url    = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':Q' + rowNum + '?valueInputOption=RAW'
+    const url    = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':T' + rowNum + '?valueInputOption=RAW'
     await fetch(url, {
       method: 'PUT',
       headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -172,7 +183,7 @@ async function saveToSheet(token, sheetId, stock) {
   } else {
     // New day or new ticker: add a row; the AI summary starts blank
     rowIndex  = existing.length
-    const url = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A:Q:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS'
+    const url = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A:T:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS'
     await fetch(url, {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -181,6 +192,14 @@ async function saveToSheet(token, sheetId, stock) {
   }
 
   await applyHighlighting(token, sheetId, rowIndex, Object.assign({}, stock, { tipRanks: row[12], morningstar: row[13] }))
+}
+
+// ─── Newest value from a Finnhub history list, or null ───────────────────────
+function latestValue(list) {
+  if (!Array.isArray(list)) return null
+  const valid = list.filter(function(x) { return x && typeof x.v === 'number' })
+  if (valid.length === 0) return null
+  return valid.reduce(function(a, b) { return b.period > a.period ? b : a }).v
 }
 
 // ─── Fetch stock data from Finnhub ────────────────────────────────────────────
@@ -217,6 +236,26 @@ async function fetchStock(ticker) {
   const evEbitdaRaw = metrics['enterpriseValueEbitdaTTM'] || metrics['evEbitdaTTM'] || metrics['evEBITDA'] || null
   const evEbitda    = evEbitdaRaw != null ? parseFloat(evEbitdaRaw.toFixed(2)) : null
 
+  const quarterly = metricsData.series?.quarterly || {}
+  const annual    = metricsData.series?.annual    || {}
+
+  // Debt to equity, as a ratio (1.5 = $1.50 of debt per $1 of equity)
+  const debtToEquity = latestValue(quarterly.totalDebtToEquity) ?? latestValue(annual.totalDebtToEquity)
+
+  // Free cash flow, last 12 months, in $ millions: market cap / (price-to-FCF),
+  // or FCF per share x shares when that ratio is missing
+  const marketCap   = metrics['marketCapitalization'] || profile.marketCapitalization || null
+  const pfcf        = metrics['pfcfShareTTM'] || null
+  const fcfPerShare = latestValue(quarterly.fcfPerShareTTM)
+  const shares      = profile.shareOutstanding || null
+  const freeCashFlow = (marketCap && pfcf)               ? marketCap / pfcf
+                     : (fcfPerShare != null && shares)   ? fcfPerShare * shares
+                     : null
+
+  // Return on invested capital, as a percent (Finnhub sends 0.12 for 12%)
+  const roicRaw = latestValue(quarterly.roicTTM) ?? latestValue(annual.roic)
+  const roic    = roicRaw != null ? roicRaw * 100 : null
+
   var analystRating = null
   if (Array.isArray(recData) && recData.length > 0) {
     const latest     = recData[0]
@@ -244,7 +283,10 @@ async function fetchStock(ticker) {
     analystRating: analystRating,
     dividendYield: metrics['currentDividendYieldTTM'] || null,
     revGrowth3Y:   metrics['revenueGrowth3Y'] ?? null,
-    epsGrowth3Y:   metrics['epsGrowth3Y']     ?? null
+    epsGrowth3Y:   metrics['epsGrowth3Y']     ?? null,
+    debtToEquity:  debtToEquity,
+    freeCashFlow:  freeCashFlow,
+    roic:          roic
   }
 }
 
@@ -276,7 +318,10 @@ async function generateAISummary(stock) {
     '- Analyst Rating: ' + (stock.analystRating || 'N/A'),
     '- Dividend Yield: ' + (stock.dividendYield != null ? stock.dividendYield.toFixed(2) + '%' : 'N/A'),
     '- Revenue Growth (3-year, per year): ' + (stock.revGrowth3Y != null ? stock.revGrowth3Y.toFixed(1) + '%' : 'N/A'),
-    '- EPS Growth (3-year, per year): ' + (stock.epsGrowth3Y != null ? stock.epsGrowth3Y.toFixed(1) + '%' : 'N/A')
+    '- EPS Growth (3-year, per year): ' + (stock.epsGrowth3Y != null ? stock.epsGrowth3Y.toFixed(1) + '%' : 'N/A'),
+    '- Debt-to-Equity: ' + (stock.debtToEquity != null ? stock.debtToEquity.toFixed(2) : 'N/A'),
+    '- Free Cash Flow (last 12 months): ' + (stock.freeCashFlow != null ? '$' + stock.freeCashFlow.toFixed(0) + ' million' : 'N/A'),
+    '- Return on Invested Capital: ' + (stock.roic != null ? stock.roic.toFixed(1) + '%' : 'N/A')
   ]
 
   const res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -329,11 +374,11 @@ exports.handler = async function(event) {
 
       const rowNum  = existingIdx + 1
       const current = existing[existingIdx]
-      while (current.length < 17) current.push('')
+      while (current.length < 20) current.push('')
       current[12] = body.tipRanks    != null ? String(body.tipRanks)    : (current[12] || '')
       current[13] = body.morningstar != null ? String(body.morningstar) : (current[13] || '')
 
-      const putUrl = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':Q' + rowNum + '?valueInputOption=RAW'
+      const putUrl = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':T' + rowNum + '?valueInputOption=RAW'
       await fetch(putUrl, {
         method: 'PUT',
         headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
@@ -348,7 +393,10 @@ exports.handler = async function(event) {
         tipRanks:    current[12],
         morningstar: current[13],
         revGrowth3Y: current[15],
-        epsGrowth3Y: current[16]
+        epsGrowth3Y: current[16],
+        debtToEquity: current[17],
+        freeCashFlow: current[18],
+        roic:         current[19]
       })
 
       return { statusCode: 200, headers, body: JSON.stringify({ ok: true }) }
@@ -365,10 +413,10 @@ exports.handler = async function(event) {
 
       const rowNum  = existingIdx + 1
       const current = existing[existingIdx]
-      while (current.length < 17) current.push('')
+      while (current.length < 20) current.push('')
       current[14] = body.aiSummary || ''
 
-      const putUrl = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':Q' + rowNum + '?valueInputOption=RAW'
+      const putUrl = 'https://sheets.googleapis.com/v4/spreadsheets/' + SHEET_ID + '/values/Sheet1!A' + rowNum + ':T' + rowNum + '?valueInputOption=RAW'
       await fetch(putUrl, {
         method: 'PUT',
         headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },

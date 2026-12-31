@@ -536,7 +536,7 @@
     <!-- Legend -->
     <div class="legend">
       <div class="legend-item"><div class="legend-dot green"></div> Attractive value</div>
-      <div class="legend-item"><div class="legend-dot yellow"></div> Caution — high valuation or shrinking</div>
+      <div class="legend-item"><div class="legend-dot yellow"></div> Caution — high valuation, high debt or negative</div>
       <div class="legend-item"><div class="legend-dot purple"></div> AI summary</div>
     </div>
 
@@ -571,13 +571,16 @@
             <th>Div Yield</th>
             <th>Rev Growth 3Y</th>
             <th>EPS Growth 3Y</th>
+            <th>Debt/Equity</th>
+            <th>Free Cash Flow</th>
+            <th>ROIC</th>
             <th>Tip Ranks</th>
             <th>Morningstar ★</th>
             <th>AI Summary</th>
           </tr>
         </thead>
         <tbody id="historyBody">
-          <tr><td colspan="17" class="empty-state">No evaluations yet.</td></tr>
+          <tr><td colspan="20" class="empty-state">No evaluations yet.</td></tr>
         </tbody>
       </table>
     </div>
@@ -620,6 +623,18 @@
       epsGrowth: {
         title: 'EPS Growth (3-Year)',
         text:  'Average yearly growth in earnings per share over the last 3 years. Green at 10% or more, Yellow if negative. N/A is common when a company had a loss.'
+      },
+      de: {
+        title: 'Debt-to-Equity',
+        text:  'Total debt divided by shareholder equity. 1.5 means $1.50 of debt for each $1 of equity. Green at 1 or less, Yellow above 2 or if equity is negative. Less useful for banks, REITs and other lenders, which borrow as part of their business.'
+      },
+      fcf: {
+        title: 'Free Cash Flow (last 12 months)',
+        text:  'Cash left after running the business and paying for equipment and buildings. It can fund dividends, buybacks or debt payments. Green if positive, Yellow if negative.'
+      },
+      roic: {
+        title: 'Return on Invested Capital (ROIC)',
+        text:  'Yearly profit as a percentage of the money invested in the business, both debt and equity. Green at 10% or more, Yellow if negative.'
       }
     }
 
@@ -689,6 +704,28 @@
       if (g == null) return '<span style="color:#aaa">N/A</span>'
       const v = parseFloat(g)
       return `<span class="metric-value ${growthCls(v)}">${v.toFixed(1)}%</span>`
+    }
+
+    function deCls(v)  { return isNaN(v) ? '' : v < 0 || v > 2 ? 'yellow' : v <= 1 ? 'green' : '' }
+    function fcfCls(v) { return v > 0 ? 'green' : v < 0 ? 'yellow' : '' }
+
+    function fmtDE(de) {
+      if (de == null) return '<span style="color:#aaa">N/A</span>'
+      const v = parseFloat(de)
+      return `<span class="metric-value ${deCls(v)}">${v.toFixed(2)}</span>`
+    }
+
+    // Free cash flow arrives in $ millions; show it as $19.8B or $450M
+    function moneyText(m) {
+      const v = parseFloat(m)
+      if (isNaN(v)) return ''
+      const a = Math.abs(v)
+      return (v < 0 ? '-$' : '$') + (a >= 1000 ? (a / 1000).toFixed(1) + 'B' : a.toFixed(0) + 'M')
+    }
+
+    function fmtFCF(m) {
+      if (m == null) return '<span style="color:#aaa">N/A</span>'
+      return `<span class="metric-value ${fcfCls(parseFloat(m))}">${moneyText(m)}</span>`
     }
 
     function fmtAnalyst(rating) {
@@ -783,6 +820,18 @@
           <div class="metric-label">EPS Growth 3Y ${infoHtml('epsGrowth','epsg')}</div>
           <div>${fmtGrowth(stock.epsGrowth3Y)}</div>
         </div>
+        <div class="metric">
+          <div class="metric-label">Debt / Equity ${infoHtml('de','de')}</div>
+          <div>${fmtDE(stock.debtToEquity)}</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Free Cash Flow ${infoHtml('fcf','fcf')}</div>
+          <div>${fmtFCF(stock.freeCashFlow)}</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">ROIC ${infoHtml('roic','roic')}</div>
+          <div>${fmtGrowth(stock.roic)}</div>
+        </div>
         <div class="metric full-width">
           <div class="metric-label">52-Week Price Range</div>
           ${rangeBar52W(stock.price, stock.week52Low, stock.week52High)}
@@ -790,7 +839,7 @@
       `
 
       // Wire up info buttons after inserting HTML
-      ;['pe','pb','peg','ev','analyst','div','revg','epsg'].forEach(id => setupInfoBtn(`ib-${id}`, `ip-${id}`))
+      ;['pe','pb','peg','ev','analyst','div','revg','epsg','de','fcf','roic'].forEach(id => setupInfoBtn(`ib-${id}`, `ip-${id}`))
     }
 
     // ── Manual rating preview ──────────────────────────────────────────────────
@@ -970,7 +1019,7 @@
     })
 
     // ── Load history ───────────────────────────────────────────────────────────
-    // Column order in sheet: 0=Date 1=Ticker 2=Price 3=52WH 4=52WL 5=PE 6=BV 7=PB 8=PEG 9=EV/EBITDA 10=Analyst 11=DivYield 12=TipRanks 13=Morningstar 14=AISummary 15=RevGrowth3Y 16=EPSGrowth3Y
+    // Column order in sheet: 0=Date 1=Ticker 2=Price 3=52WH 4=52WL 5=PE 6=BV 7=PB 8=PEG 9=EV/EBITDA 10=Analyst 11=DivYield 12=TipRanks 13=Morningstar 14=AISummary 15=RevGrowth3Y 16=EPSGrowth3Y 17=DebtToEquity 18=FCF($M) 19=ROIC
     async function loadHistory() {
       try {
         const res  = await fetch('/.netlify/functions/stock-lookup', {
@@ -985,7 +1034,7 @@
         const dataRows = rows.filter((r, i) => i > 0 && r[1] && r[1] !== 'Ticker')
 
         if (dataRows.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="17" class="empty-state">No evaluations yet.</td></tr>'
+          tbody.innerHTML = '<tr><td colspan="20" class="empty-state">No evaluations yet.</td></tr>'
           return
         }
 
@@ -1023,6 +1072,9 @@
             <td>${r[11] || ''}</td>
             <td class="${growthCls(parseFloat(r[15]))}">${r[15] || ''}</td>
             <td class="${growthCls(parseFloat(r[16]))}">${r[16] || ''}</td>
+            <td class="${deCls(parseFloat(r[17]))}">${r[17] || ''}</td>
+            <td class="${fcfCls(parseFloat(r[18]))}">${moneyText(r[18])}</td>
+            <td class="${growthCls(parseFloat(r[19]))}">${r[19] || ''}</td>
             <td class="${trCls}">${r[12] || ''}</td>
             <td class="${msCls}">${msStars}</td>
             <td class="summary-cell" title="${aiText.replace(/"/g, '&quot;')}">${aiShort}</td>
@@ -1075,7 +1127,7 @@
       const rows = document.querySelectorAll('#historyBody tr')
       if (!rows.length) return
 
-      const headers = ['Date','Ticker','Price','52W High','52W Low','P/E','Book Value','P/B','PEG','EV/EBITDA','Analyst Rating','Div Yield','Rev Growth 3Y','EPS Growth 3Y','Tip Ranks','Morningstar','AI Summary']
+      const headers = ['Date','Ticker','Price','52W High','52W Low','P/E','Book Value','P/B','PEG','EV/EBITDA','Analyst Rating','Div Yield','Rev Growth 3Y','EPS Growth 3Y','Debt/Equity','Free Cash Flow','ROIC','Tip Ranks','Morningstar','AI Summary']
       const csv = [headers.join(',')]
 
       rows.forEach(row => {
