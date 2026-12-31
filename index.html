@@ -521,9 +521,12 @@
           <span class="hint">Green if ≥ 8</span>
         </div>
         <div class="manual-field">
-          <label>Morningstar Rating</label>
-          <input type="number" id="morningstarInput" min="1" max="5" step="1" placeholder="1–5 ★">
-          <span class="hint">Green if ≥ 4 stars</span>
+          <label>Price Target ($)
+             <a id="targetLink" href="https://www.tipranks.com" target="_blank" rel="noopener"
+              style="font-size:12px;margin-left:6px">Look up ↗</a>
+          </label>
+          <input type="number" id="priceTargetInput" min="0" step="0.01" placeholder="e.g. 55">
+          <span class="hint">Green if ≥ 10% above price</span>
         </div>
         <div>
           <button class="btn" id="saveRatingsBtn">Save Ratings</button>
@@ -574,13 +577,15 @@
             <th>Debt/Equity</th>
             <th>Free Cash Flow</th>
             <th>ROIC</th>
+            <th>Payout Ratio</th>
+            <th>Forward P/E</th>
+            <th>Price Target</th>
             <th>Tip Ranks</th>
-            <th>Morningstar ★</th>
             <th>AI Summary</th>
           </tr>
         </thead>
         <tbody id="historyBody">
-          <tr><td colspan="20" class="empty-state">No evaluations yet.</td></tr>
+          <tr><td colspan="22" class="empty-state">No evaluations yet.</td></tr>
         </tbody>
       </table>
     </div>
@@ -635,6 +640,18 @@
       roic: {
         title: 'Return on Invested Capital (ROIC)',
         text:  'Yearly profit as a percentage of the money invested in the business, both debt and equity. Green at 10% or more, Yellow if negative.'
+      },
+      payout: {
+        title: 'Dividend Payout Ratio',
+        text:  'Share of earnings paid out as dividends. Green up to 60%, Yellow above 90% or negative, which can mean the dividend is at risk. REITs usually pay out more than 90%, so read it differently for them.'
+      },
+      fpe: {
+        title: 'Forward P/E',
+        text:  'Price divided by the earnings analysts expect over the next year. If it is lower than the P/E, analysts expect earnings to grow. Green < 20, Yellow > 40.'
+      },
+      target: {
+        title: 'Analyst Price Target',
+        text:  'The average price analysts expect in about 12 months. You enter this one yourself in the ratings section below. The percentage is the gap from the current price. Green at +10% or more, Yellow if below the current price.'
       }
     }
 
@@ -728,6 +745,21 @@
       return `<span class="metric-value ${fcfCls(parseFloat(m))}">${moneyText(m)}</span>`
     }
 
+    function payoutCls(v) { return v < 0 || v > 90 ? 'yellow' : v > 0 && v <= 60 ? 'green' : '' }
+    function fpeCls(v)    { return v < 0 || v > 40 ? 'yellow' : v < 20 ? 'green' : '' }
+    function upsidePct(target, price) { return (parseFloat(target) / parseFloat(price) - 1) * 100 }
+
+    function targetText(target, price) {
+      const t = parseFloat(target), up = upsidePct(target, price)
+      if (isNaN(t)) return ''
+      return '$' + t.toFixed(2) + (isFinite(up) ? ` (${up >= 0 ? '+' : ''}${up.toFixed(1)}%)` : '')
+    }
+
+    function fmtPlain(v, cls, text) {
+      if (v == null) return '<span style="color:#aaa">N/A</span>'
+      return `<span class="metric-value ${cls(parseFloat(v))}">${text}</span>`
+    }
+
     function fmtAnalyst(rating) {
       if (!rating) return '<span style="color:#aaa">N/A</span>'
       const r     = String(rating)
@@ -776,6 +808,7 @@
       document.getElementById('cardName').textContent   = stock.name || ''
       document.getElementById('cardDate').textContent   = new Date().toLocaleDateString('en-US')
             document.getElementById('tipRanksLink').href = `https://www.tipranks.com/stocks/${stock.ticker.toLowerCase()}`
+      document.getElementById('targetLink').href = `https://www.tipranks.com/stocks/${stock.ticker.toLowerCase()}/forecast`
       document.getElementById('stockCard').style.display = 'block'
 
       const grid = document.getElementById('metricsGrid')
@@ -832,6 +865,20 @@
           <div class="metric-label">ROIC ${infoHtml('roic','roic')}</div>
           <div>${fmtGrowth(stock.roic)}</div>
         </div>
+        <div class="metric">
+          <div class="metric-label">Payout Ratio ${infoHtml('payout','payout')}</div>
+          <div>${fmtPlain(stock.payoutRatio, payoutCls, fmt(stock.payoutRatio, 1) + '%')}</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Forward P/E ${infoHtml('fpe','fpe')}</div>
+          <div>${fmtPlain(stock.forwardPE, fpeCls, fmt(stock.forwardPE, 1) + 'x')}</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">Price Target ${infoHtml('target','target')}</div>
+          <div>${stock.priceTarget == null
+            ? '<span style="color:#aaa;font-size:13px">Enter below</span>'
+            : fmtPlain(stock.priceTarget, () => growthCls(upsidePct(stock.priceTarget, stock.price)), targetText(stock.priceTarget, stock.price))}</div>
+        </div>
         <div class="metric full-width">
           <div class="metric-label">52-Week Price Range</div>
           ${rangeBar52W(stock.price, stock.week52Low, stock.week52High)}
@@ -839,13 +886,12 @@
       `
 
       // Wire up info buttons after inserting HTML
-      ;['pe','pb','peg','ev','analyst','div','revg','epsg','de','fcf','roic'].forEach(id => setupInfoBtn(`ib-${id}`, `ip-${id}`))
+      ;['pe','pb','peg','ev','analyst','div','revg','epsg','de','fcf','roic','payout','fpe','target'].forEach(id => setupInfoBtn(`ib-${id}`, `ip-${id}`))
     }
 
     // ── Manual rating preview ──────────────────────────────────────────────────
     function updateManualPreview() {
       const tr      = parseFloat(document.getElementById('tipRanksInput').value)
-      const ms      = parseInt(document.getElementById('morningstarInput').value)
       const preview = document.getElementById('manualPreview')
       let html = ''
 
@@ -853,17 +899,11 @@
         const cls = tr >= 8 ? 'green' : ''
         html += `<div class="manual-badge ${cls}">Tip Ranks: ${tr} ${tr >= 8 ? '✅' : ''}</div>`
       }
-      if (!isNaN(ms) && ms >= 1 && ms <= 5) {
-        const stars = '★'.repeat(ms) + '☆'.repeat(5 - ms)
-        const cls   = ms >= 4 ? 'green' : ''
-        html += `<div class="manual-badge ${cls}">Morningstar: ${stars} ${ms >= 4 ? '✅' : ''}</div>`
-      }
 
       preview.innerHTML = html
     }
 
     document.getElementById('tipRanksInput').addEventListener('input', updateManualPreview)
-    document.getElementById('morningstarInput').addEventListener('input', updateManualPreview)
 
     // ── Lookup stock ───────────────────────────────────────────────────────────
     document.getElementById('lookupBtn').addEventListener('click', async () => {
@@ -884,7 +924,7 @@
       document.getElementById('manualSection').style.display = 'none'
       document.getElementById('saveMsg').textContent         = ''
       document.getElementById('tipRanksInput').value         = ''
-      document.getElementById('morningstarInput').value      = ''
+      document.getElementById('priceTargetInput').value      = ''
       document.getElementById('manualPreview').innerHTML     = ''
       document.getElementById('aiSummaryText').textContent   = ''
 
@@ -982,7 +1022,8 @@
       if (!currentTicker) return
 
       const tipRanks    = document.getElementById('tipRanksInput').value.trim()
-      const morningstar = document.getElementById('morningstarInput').value.trim()
+      const targetRaw   = parseFloat(document.getElementById('priceTargetInput').value)
+      const priceTarget = targetRaw > 0 ? targetRaw : null
       const saveBtn     = document.getElementById('saveRatingsBtn')
       const saveMsg     = document.getElementById('saveMsg')
 
@@ -997,7 +1038,7 @@
             action:      'saveRatings',
             ticker:      currentTicker,
             tipRanks:    tipRanks    !== '' ? parseFloat(tipRanks)  : null,
-            morningstar: morningstar !== '' ? parseInt(morningstar) : null
+            priceTarget: priceTarget
           })
         })
         const data = await res.json()
@@ -1008,6 +1049,10 @@
         } else {
           saveMsg.style.color = '#2d7a2d'
           saveMsg.textContent = '✅ Ratings saved!'
+          if (priceTarget != null && currentStock) {
+            currentStock.priceTarget = priceTarget
+            renderCard(currentStock)
+          }
           loadHistory()
         }
       } catch(e) {
@@ -1019,7 +1064,7 @@
     })
 
     // ── Load history ───────────────────────────────────────────────────────────
-    // Column order in sheet: 0=Date 1=Ticker 2=Price 3=52WH 4=52WL 5=PE 6=BV 7=PB 8=PEG 9=EV/EBITDA 10=Analyst 11=DivYield 12=TipRanks 13=Morningstar 14=AISummary 15=RevGrowth3Y 16=EPSGrowth3Y 17=DebtToEquity 18=FCF($M) 19=ROIC
+    // Column order in sheet: 0=Date 1=Ticker 2=Price 3=52WH 4=52WL 5=PE 6=BV 7=PB 8=PEG 9=EV/EBITDA 10=Analyst 11=DivYield 12=TipRanks 13=Morningstar (kept in sheet, not shown) 14=AISummary 15=RevGrowth3Y 16=EPSGrowth3Y 17=DebtToEquity 18=FCF($M) 19=ROIC 20=Payout 21=ForwardPE 22=PriceTarget
     async function loadHistory() {
       try {
         const res  = await fetch('/.netlify/functions/stock-lookup', {
@@ -1034,7 +1079,7 @@
         const dataRows = rows.filter((r, i) => i > 0 && r[1] && r[1] !== 'Ticker')
 
         if (dataRows.length === 0) {
-          tbody.innerHTML = '<tr><td colspan="20" class="empty-state">No evaluations yet.</td></tr>'
+          tbody.innerHTML = '<tr><td colspan="22" class="empty-state">No evaluations yet.</td></tr>'
           return
         }
 
@@ -1044,16 +1089,13 @@
           const peg   = parseFloat(r[8])
           const ev    = parseFloat(r[9])
           const tr    = parseFloat(r[12])
-          const ms    = parseInt(r[13])
 
           const peCls  = isNaN(pe)  ? '' : pe < 20  ? 'green' : pe > 40 ? 'yellow' : ''
           const pbCls  = isNaN(pb)  ? '' : pb < 3   ? 'green' : pb > 10 ? 'yellow' : ''
           const pegCls = isNaN(peg) ? '' : peg < 1  ? 'green' : ''
           const evCls  = isNaN(ev)  ? '' : ev < 8   ? 'green' : ''
           const trCls  = isNaN(tr)  ? '' : tr >= 8  ? 'green' : ''
-          const msCls  = isNaN(ms)  ? '' : ms >= 4  ? 'green' : ''
 
-          const msStars = (!isNaN(ms) && ms >= 1) ? '★'.repeat(ms) + '☆'.repeat(5 - ms) : (r[13] || '')
           const aiText  = r[14] || ''
           const aiShort = aiText.length > 60 ? aiText.slice(0, 60) + '…' : aiText
 
@@ -1075,8 +1117,10 @@
             <td class="${deCls(parseFloat(r[17]))}">${r[17] || ''}</td>
             <td class="${fcfCls(parseFloat(r[18]))}">${moneyText(r[18])}</td>
             <td class="${growthCls(parseFloat(r[19]))}">${r[19] || ''}</td>
+            <td class="${payoutCls(parseFloat(r[20]))}">${r[20] || ''}</td>
+            <td class="${fpeCls(parseFloat(r[21]))}">${r[21] || ''}</td>
+            <td class="${growthCls(upsidePct(r[22], r[2]))}">${targetText(r[22], r[2])}</td>
             <td class="${trCls}">${r[12] || ''}</td>
-            <td class="${msCls}">${msStars}</td>
             <td class="summary-cell" title="${aiText.replace(/"/g, '&quot;')}">${aiShort}</td>
           </tr>`
         }).join('')
@@ -1127,7 +1171,7 @@
       const rows = document.querySelectorAll('#historyBody tr')
       if (!rows.length) return
 
-      const headers = ['Date','Ticker','Price','52W High','52W Low','P/E','Book Value','P/B','PEG','EV/EBITDA','Analyst Rating','Div Yield','Rev Growth 3Y','EPS Growth 3Y','Debt/Equity','Free Cash Flow','ROIC','Tip Ranks','Morningstar','AI Summary']
+      const headers = ['Date','Ticker','Price','52W High','52W Low','P/E','Book Value','P/B','PEG','EV/EBITDA','Analyst Rating','Div Yield','Rev Growth 3Y','EPS Growth 3Y','Debt/Equity','Free Cash Flow','ROIC','Payout Ratio','Forward P/E','Price Target','Tip Ranks','AI Summary']
       const csv = [headers.join(',')]
 
       rows.forEach(row => {
